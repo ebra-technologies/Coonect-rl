@@ -1,0 +1,1825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Air Strings — Mid-Air Web Audio Synthesizer</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fonts: Inter + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Google MediaPipe Hands (WebAssembly via jsDelivr) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #080b12;
+      color: #f1f5f9;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    canvas#stage {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Sleek dark glassmorphic panels matching reference */
+    .hud-glass {
+      background: rgba(10, 14, 22, 0.82);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .pill-btn {
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(18, 24, 38, 0.82);
+      color: #cbd5e1;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .pill-btn:hover {
+      background: rgba(30, 41, 59, 0.92);
+      color: #ffffff;
+    }
+
+    .pill-btn:active {
+      transform: scale(0.96);
+    }
+
+    /* Preset Active Glow States */
+    .pill-swades.active {
+      background: rgba(180, 83, 9, 0.36);
+      border-color: #f59e0b;
+      color: #fef3c7;
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+    }
+    .pill-fafafa.active {
+      background: rgba(190, 24, 93, 0.38);
+      border-color: #ec4899;
+      color: #fce7f3;
+      box-shadow: 0 0 14px rgba(236, 72, 153, 0.35);
+    }
+    .pill-unnale.active {
+      background: rgba(14, 116, 144, 0.38);
+      border-color: #06b6d4;
+      color: #cffafe;
+      box-shadow: 0 0 14px rgba(6, 182, 212, 0.35);
+    }
+    .pill-hotel.active {
+      background: rgba(194, 65, 12, 0.38);
+      border-color: #fb923c;
+      color: #ffedd5;
+      box-shadow: 0 0 14px rgba(251, 146, 60, 0.35);
+    }
+
+    /* Custom range sliders for Controls drawer */
+    input[type="range"].dsp-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+    }
+    input[type="range"].dsp-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      border: 2px solid #0f172a;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="relative w-full h-full overflow-hidden">
+
+  <!-- Hidden Webcam Video Feed -->
+  <video id="webcamVideo" class="hidden" playsinline muted></video>
+
+  <!-- Full-Viewport 60 FPS Canvas 2D Stage -->
+  <canvas id="stage"></canvas>
+
+  <!-- =========================================================================
+       TOP FLOATING TOOLBAR (Matches Reference Screenshot Layout)
+       ========================================================================= -->
+  <header class="fixed top-2.5 left-2.5 right-2.5 z-30 flex flex-col items-start gap-1.5 pointer-events-none">
+    <!-- Row 1: Camera Toggle, 4 Presets, Spawn Harp, Undo, Clear -->
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto max-w-full">
+      <!-- Red Camera Button -->
+      <button id="btnCamera" class="px-2.5 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50 shadow-md transition-all active:scale-95">
+        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+        </svg>
+        <span id="btnCameraText">Start Camera</span>
+      </button>
+
+      <!-- 4 Musical Preset Pills -->
+      <button data-preset="swades" class="pill-btn pill-swades px-2.5 py-1.5 rounded-md flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        <span>Swades</span>
+      </button>
+      <button data-preset="fafafa" class="pill-btn pill-fafafa px-2.5 py-1.5 rounded-md flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-pink-500"></span>
+        <span>FA FA FA</span>
+      </button>
+      <button data-preset="unnale" class="pill-btn pill-unnale px-2.5 py-1.5 rounded-md flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+        <span>Unnale Unnale</span>
+      </button>
+      <button data-preset="hotel" class="pill-btn pill-hotel active px-2.5 py-1.5 rounded-md flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-orange-400"></span>
+        <span>Hotel California</span>
+      </button>
+
+      <!-- String Actions -->
+      <button id="btnSpawnHarp" class="pill-btn px-2.5 py-1.5 rounded-md text-slate-200 hover:text-white">
+        Spawn Harp
+      </button>
+      <button id="btnUndo" class="pill-btn px-2.5 py-1.5 rounded-md text-slate-300 hover:text-white">
+        Undo
+      </button>
+      <button id="btnClear" class="pill-btn px-2.5 py-1.5 rounded-md text-slate-300 hover:text-rose-300">
+        Clear
+      </button>
+    </div>
+
+    <!-- Row 2: Controls Gear & Help (?) -->
+    <div class="flex items-center gap-1.5 pointer-events-auto">
+      <button id="btnControls" class="pill-btn px-2.5 py-1.5 rounded-md flex items-center gap-1.5 text-slate-200">
+        <span>Controls</span>
+        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </button>
+      <button id="btnToggleGuide" title="Toggle How to Play" class="pill-btn w-7 h-7 rounded-md flex items-center justify-center text-slate-200 font-bold">
+        ?
+      </button>
+      <!-- Audio Unlocked Indicator -->
+      <div id="audioStatusPill" class="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-md bg-black/50 border border-white/10 text-[10px] font-mono-tech text-slate-400">
+        <span id="audioLed" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        <span id="audioStatusText">Tap anywhere to unlock DSP</span>
+      </div>
+    </div>
+
+    <!-- Floating DSP & Performance Drawer (Toggled by Controls ⚙) -->
+    <div id="controlsDrawer" class="hidden hud-glass rounded-xl p-3.5 w-72 max-w-[92vw] pointer-events-auto mt-1 text-xs space-y-3">
+      <div class="flex items-center justify-between border-b border-white/10 pb-2">
+        <span class="font-semibold text-white tracking-wide">DSP &amp; Performance</span>
+        <button id="closeControlsBtn" class="text-slate-400 hover:text-white text-sm leading-none">&times;</button>
+      </div>
+
+      <!-- Performance Mode -->
+      <div>
+        <label class="block text-[10px] font-mono-tech uppercase text-slate-400 mb-1.5">Performance Mode</label>
+        <div class="grid grid-cols-3 gap-1">
+          <button data-perf="turbo" class="perf-btn px-2 py-1 rounded text-[10px] font-semibold bg-cyan-500/25 border border-cyan-400 text-cyan-200">Turbo 60fps</button>
+          <button data-perf="balanced" class="perf-btn px-2 py-1 rounded text-[10px] font-semibold bg-white/5 border border-white/10 text-slate-300">Balanced</button>
+          <button data-perf="high" class="perf-btn px-2 py-1 rounded text-[10px] font-semibold bg-white/5 border border-white/10 text-slate-300">High</button>
+        </div>
+      </div>
+
+      <!-- Sliders -->
+      <div class="space-y-2.5">
+        <div>
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="text-slate-300">Reverb Wet</span>
+            <span id="valReverb" class="font-mono-tech text-cyan-300">35%</span>
+          </div>
+          <input id="sliderReverb" type="range" min="0" max="100" value="35" class="dsp-slider" />
+        </div>
+        <div>
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="text-slate-300">String Decay</span>
+            <span id="valDecay" class="font-mono-tech text-cyan-300">99.4%</span>
+          </div>
+          <input id="sliderDecay" type="range" min="975" max="998" value="994" class="dsp-slider" />
+        </div>
+        <div>
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="text-slate-300">Brightness</span>
+            <span id="valBright" class="font-mono-tech text-cyan-300">65%</span>
+          </div>
+          <input id="sliderBright" type="range" min="15" max="95" value="65" class="dsp-slider" />
+        </div>
+      </div>
+
+      <!-- Toggles -->
+      <div class="pt-2 border-t border-white/10 space-y-2">
+        <label class="flex items-center justify-between cursor-pointer">
+          <span class="text-slate-200">Scale Quantize</span>
+          <input id="chkQuantize" type="checkbox" checked class="accent-cyan-400 w-3.5 h-3.5" />
+        </label>
+
+        <!-- Swades Tanpura Drone Toggle -->
+        <label id="rowDrone" class="flex items-center justify-between cursor-pointer">
+          <span class="text-amber-300 font-medium">Tanpura Drone (C♯–G♯)</span>
+          <input id="chkDrone" type="checkbox" class="accent-amber-400 w-3.5 h-3.5" />
+        </label>
+
+        <!-- FA FA FA 125 BPM Funk Groove Toggle -->
+        <label id="rowGroove" class="flex items-center justify-between cursor-pointer">
+          <span class="text-pink-300 font-medium">125 BPM Funk Groove</span>
+          <input id="chkGroove" type="checkbox" class="accent-pink-500 w-3.5 h-3.5" />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Non-blocking Toast Banner -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-all duration-200">
+    <div class="hud-glass rounded-full px-3.5 py-1.5 text-[11px] font-medium text-slate-100 flex items-center gap-2">
+      <span id="toastDot" class="w-2 h-2 rounded-full bg-cyan-400"></span>
+      <span id="toastMsg">Ready</span>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       BOTTOM-LEFT: DISMISSIBLE "HOW TO PLAY MID-AIR STRINGS" CARD
+       ========================================================================= -->
+  <aside id="guideCard" class="fixed bottom-3 left-3 z-20 hud-glass rounded-xl p-3.5 w-[310px] sm:w-[345px] max-w-[calc(100vw-24px)] text-[11px] leading-relaxed">
+    <div class="flex items-center justify-between mb-2">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <h2 class="font-semibold text-white text-xs tracking-wide">How to Play Mid-Air Strings</h2>
+      </div>
+      <button id="closeGuideBtn" class="text-slate-400 hover:text-white text-sm leading-none px-1">&times;</button>
+    </div>
+    <ol class="space-y-1.5 text-slate-300 list-none m-0 p-0">
+      <li><strong class="text-white">1. Two-Hand Pinch:</strong> Pinch thumb + index on <em>both</em> hands to stretch a new string; let go to suspend it in mid-air.</li>
+      <li><strong class="text-white">2. Length = Pitch:</strong> Longer strings play lower notes across 24 notes of <span id="guideScaleText" class="text-cyan-300 font-mono-tech">B, C♯, D, E, F♯, G, A♯</span>.</li>
+      <li><strong class="text-white">3. Cross to Pluck:</strong> Swipe any fingertip across a string—flick speed controls volume &amp; acoustic brightness.</li>
+      <li><strong class="text-white">4. Mouse / Touch:</strong> Swipe across existing strings to play, or hold <strong class="text-slate-100">Shift + Drag</strong> (or right-drag / two-finger touch) to draw a new string.</li>
+    </ol>
+  </aside>
+
+  <!-- =========================================================================
+       BOTTOM-RIGHT: "LIVE TRACKING" TELEMETRY CONSOLE
+       ========================================================================= -->
+  <section id="consolePanel" class="fixed bottom-3 right-3 z-20 hud-glass rounded-xl w-[300px] sm:w-[350px] max-w-[calc(100vw-24px)] overflow-hidden font-mono-tech text-[10px]">
+    <!-- Header Bar -->
+    <div id="consoleHeader" class="px-3 py-1.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between cursor-pointer">
+      <div class="flex items-center gap-1.5">
+        <span class="text-slate-200 font-semibold">Live tracking</span>
+      </div>
+      <div class="flex items-center gap-2.5 text-slate-400">
+        <span id="statFps" class="text-emerald-400">60 fps</span>
+        <span id="statMs">0 ms</span>
+        <span id="consoleChevron" class="text-slate-400 text-[9px]">▼</span>
+      </div>
+    </div>
+
+    <!-- Collapsible Body -->
+    <div id="consoleBody" class="px-3 py-2 space-y-1.5">
+      <!-- Summary Telemetry Line -->
+      <div id="statSummary" class="text-amber-300/90 border-b border-white/10 pb-1 truncate">
+        hands 0  points 0  face -  strings 0
+      </div>
+
+      <!-- Scrolling Event Log (Capped at 10 lines, 10-12Hz DOM updates) -->
+      <div id="logLines" class="space-y-0.5 h-[128px] overflow-hidden flex flex-col justify-end text-[10px] leading-tight">
+        <div class="flex justify-between gap-2 text-slate-400">
+          <span class="truncate">&gt; engine ready (Karplus-Strong 12v)</span>
+          <span class="text-cyan-400 shrink-0">• idle</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    /**
+     * ============================================================================
+     * AIR STRINGS — 60 FPS Multi-String Mid-Air Web Audio Synthesizer
+     * Zero Audio Samples • Zero ctx.shadowBlur • Zero-GC Particle Pool
+     * ============================================================================
+     */
+
+    // ----------------------------------------------------------------------------
+    // 1. MUSICAL PRESETS & 24-NOTE SCALES
+    // ----------------------------------------------------------------------------
+    const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+
+    function midiToFreq(midi) {
+      return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+
+    function freqToNoteName(freq) {
+      if (!freq || freq < 16) return '--';
+      const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+      const note = NOTE_NAMES[((midi % 12) + 12) % 12];
+      const oct = Math.floor(midi / 12) - 1;
+      return `${note}${oct}`;
+    }
+
+    function build24NoteScale(rootMidi, intervals) {
+      const notes = [];
+      let oct = 0;
+      while (notes.length < 24) {
+        for (let i = 0; i < intervals.length && notes.length < 24; i++) {
+          notes.push(rootMidi + oct * 12 + intervals[i]);
+        }
+        oct++;
+      }
+      return notes;
+    }
+
+    const PRESETS = {
+      swades: {
+        id: 'swades',
+        name: 'Swades',
+        scaleLabel: 'C♯, D♯, F, G♯, A♯ (Raga)',
+        // C# Indian Pentatonic / Raga across 24 notes (C#3 upwards)
+        scaleMidi: build24NoteScale(49, [0, 2, 4, 7, 9]),
+        colorMain: '#f59e0b',
+        colorGlow: 'rgba(245, 158, 11, 0.32)',
+        colorCore: '#fef3c7'
+      },
+      fafafa: {
+        id: 'fafafa',
+        name: 'FA FA FA',
+        scaleLabel: 'E, G, A, B, D (Sub-Funk)',
+        // E Minor Pentatonic Bass across 24 notes (E1 upwards)
+        scaleMidi: build24NoteScale(28, [0, 3, 5, 7, 10]),
+        colorMain: '#ec4899',
+        colorGlow: 'rgba(236, 72, 153, 0.32)',
+        colorCore: '#fce7f3'
+      },
+      unnale: {
+        id: 'unnale',
+        name: 'Unnale Unnale',
+        scaleLabel: 'C, D, E, F♯, G, A, B (Kalyani)',
+        // Kalyani / Lydian melodic scale across 24 notes (C3 upwards)
+        scaleMidi: build24NoteScale(48, [0, 2, 4, 6, 7, 9, 11]),
+        colorMain: '#06b6d4',
+        colorGlow: 'rgba(6, 182, 212, 0.32)',
+        colorCore: '#cffafe'
+      },
+      hotel: {
+        id: 'hotel',
+        name: 'Hotel California',
+        scaleLabel: 'B, C♯, D, E, F♯, G, A♯ (B Harm Min)',
+        // B Harmonic Minor across 24 notes (B2 upwards)
+        scaleMidi: build24NoteScale(47, [0, 2, 3, 5, 7, 8, 11]),
+        colorMain: '#fb923c',
+        colorGlow: 'rgba(251, 146, 60, 0.32)',
+        colorCore: '#ffedd5'
+      }
+    };
+
+    // ----------------------------------------------------------------------------
+    // 2. INLINE AUDIOWORKLET: 12-VOICE IDLE-SLEEPING KARPLUS-STRONG ENGINE
+    // ----------------------------------------------------------------------------
+    const KARPLUS_WORKLET_CODE = `
+      class KarplusStrong12V extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.sr = sampleRate;
+          this.maxVoices = 12;
+          this.voices = [];
+          for (let i = 0; i < this.maxVoices; i++) {
+            this.voices.push({
+              active: false,
+              buf: new Float32Array(4096),
+              size: 4096,
+              idx: 0,
+              delayLen: 100,
+              frac: 0,
+              lastOut: 0,
+              damping: 0.994,
+              brightness: 0.65,
+              gain: 0.6,
+              rmsAcc: 0,
+              rmsCount: 0,
+              age: 0
+            });
+          }
+
+          this.port.onmessage = (e) => {
+            const m = e.data;
+            if (m.type === 'pluck') {
+              this.triggerVoice(m.freq, m.vel, m.bright, m.damp, m.gain);
+            }
+          };
+        }
+
+        triggerVoice(freq, vel, bright, damp, gain) {
+          let v = null;
+          for (let i = 0; i < this.maxVoices; i++) {
+            if (!this.voices[i].active) { v = this.voices[i]; break; }
+          }
+          if (!v) {
+            // Smooth voice stealing: pick oldest voice
+            v = this.voices[0];
+            for (let i = 1; i < this.maxVoices; i++) {
+              if (this.voices[i].age > v.age) v = this.voices[i];
+            }
+          }
+
+          const clamped = Math.max(26, Math.min(2400, freq));
+          const exact = this.sr / clamped;
+          const intD = Math.floor(exact);
+          v.delayLen = Math.min(v.size - 2, Math.max(4, intD));
+          v.frac = exact - intD;
+          v.idx = 0;
+          v.lastOut = 0;
+          v.damping = damp || 0.994;
+          v.brightness = Math.max(0.08, Math.min(0.95, bright || 0.6));
+          v.gain = Math.max(0.05, Math.min(1.0, (gain || 0.65) * vel));
+          v.rmsAcc = 0;
+          v.rmsCount = 0;
+          v.age = 0;
+          v.active = true;
+
+          // Velocity-shaped filtered noise burst excitation
+          let prev = 0;
+          const lp = 0.2 + v.brightness * 0.72;
+          let mean = 0;
+          for (let i = 0; i < v.delayLen; i++) {
+            const w = Math.random() * 2 - 1;
+            prev = prev + lp * (w - prev);
+            const val = prev * v.gain;
+            v.buf[i] = val;
+            mean += val;
+          }
+          mean /= v.delayLen;
+          for (let i = 0; i < v.delayLen; i++) v.buf[i] -= mean;
+        }
+
+        process(inputs, outputs) {
+          const outL = outputs[0][0];
+          const outR = outputs[0][1] || outL;
+          const len = outL.length;
+
+          // Fast path: check if any voice is active
+          let anyActive = false;
+          for (let j = 0; j < this.maxVoices; j++) {
+            if (this.voices[j].active) { anyActive = true; break; }
+          }
+          if (!anyActive) {
+            outL.fill(0);
+            if (outR !== outL) outR.fill(0);
+            return true;
+          }
+
+          for (let i = 0; i < len; i++) {
+            let sum = 0;
+            for (let j = 0; j < this.maxVoices; j++) {
+              const v = this.voices[j];
+              if (!v.active) continue;
+
+              const rIdx = v.idx;
+              const nIdx = rIdx + 1 < v.delayLen ? rIdx + 1 : 0;
+              const sample = v.buf[rIdx] * (1 - v.frac) + v.buf[nIdx] * v.frac;
+
+              const b = 0.15 + v.brightness * 0.7;
+              const filt = (sample * b + v.lastOut * (1 - b)) * v.damping;
+              v.lastOut = filt;
+              v.buf[rIdx] = filt;
+              v.idx = nIdx;
+              v.age++;
+
+              sum += sample;
+
+              // Idle-sleeping RMS check every 512 samples
+              v.rmsAcc += sample * sample;
+              v.rmsCount++;
+              if (v.rmsCount >= 512) {
+                const rms = Math.sqrt(v.rmsAcc / 512);
+                v.rmsAcc = 0;
+                v.rmsCount = 0;
+                if (v.age > 2048 && rms < 1e-5) {
+                  v.active = false;
+                }
+              }
+            }
+            const clipped = Math.tanh(sum * 0.8);
+            outL[i] = clipped;
+            if (outR !== outL) outR[i] = clipped;
+          }
+          return true;
+        }
+      }
+      registerProcessor('karplus-strong-12v', KarplusStrong12V);
+    `;
+
+    // ----------------------------------------------------------------------------
+    // 3. PURE WEB AUDIO API DSP ENGINE (ZERO SAMPLES)
+    // ----------------------------------------------------------------------------
+    class PureDSPEngine {
+      constructor() {
+        this.ctx = null;
+        this.ready = false;
+        this.worklet = null;
+        this.useFallback = false;
+
+        this.masterGain = null;
+        this.limiter = null;
+        this.reverbSend = null;
+        this.chorusInput = null;
+        this.chorusWet = null;
+
+        this.bowedVoice = null;
+        this.shehnaiVoice = null;
+        this.droneGain = null;
+        this.droneActive = false;
+
+        this.grooveActive = false;
+        this.grooveTimer = null;
+        this.grooveStep = 0;
+
+        // User-controllable DSP parameters
+        this.params = {
+          reverbWet: 0.35,
+          decay: 0.994,
+          brightness: 0.65
+        };
+      }
+
+      async unlock() {
+        if (this.ready) {
+          if (this.ctx.state === 'suspended') await this.ctx.resume();
+          return;
+        }
+
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+        if (this.ctx.state === 'suspended') await this.ctx.resume();
+
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 0.85;
+
+        this.limiter = this.ctx.createDynamicsCompressor();
+        this.limiter.threshold.value = -6;
+        this.limiter.ratio.value = 10;
+        this.limiter.attack.value = 0.002;
+        this.limiter.release.value = 0.12;
+
+        this.masterGain.connect(this.limiter);
+        this.limiter.connect(this.ctx.destination);
+
+        // Procedural Stereo Algorithmic Reverb (ConvolverNode from filtered noise)
+        const convolver = this.ctx.createConvolver();
+        convolver.buffer = this.buildProceduralReverb(2.4, 2.7);
+        this.reverbSend = this.ctx.createGain();
+        this.reverbSend.gain.value = this.params.reverbWet;
+        this.reverbSend.connect(convolver);
+        convolver.connect(this.masterGain);
+
+        // Stereo LFO Chorus (Hotel California 12-string shimmer)
+        this.chorusInput = this.ctx.createGain();
+        const dL = this.ctx.createDelay(0.05);
+        const dR = this.ctx.createDelay(0.05);
+        dL.delayTime.value = 0.014;
+        dR.delayTime.value = 0.021;
+        const lfoL = this.ctx.createOscillator();
+        const lfoR = this.ctx.createOscillator();
+        lfoL.frequency.value = 0.65;
+        lfoR.frequency.value = 0.82;
+        const lgL = this.ctx.createGain();
+        const lgR = this.ctx.createGain();
+        lgL.gain.value = 0.0032;
+        lgR.gain.value = 0.0038;
+        lfoL.connect(lgL).connect(dL.delayTime);
+        lfoR.connect(lgR).connect(dR.delayTime);
+        lfoL.start();
+        lfoR.start();
+
+        this.chorusWet = this.ctx.createGain();
+        this.chorusWet.gain.value = 0.45;
+        this.chorusInput.connect(dL).connect(this.chorusWet);
+        this.chorusInput.connect(dR).connect(this.chorusWet);
+        this.chorusWet.connect(this.masterGain);
+        this.chorusWet.connect(this.reverbSend);
+
+        // Load 12-voice Karplus-Strong AudioWorklet
+        try {
+          if (this.ctx.audioWorklet) {
+            const blob = new Blob([KARPLUS_WORKLET_CODE], { type: 'application/javascript' });
+            const url = URL.createObjectURL(blob);
+            await this.ctx.audioWorklet.addModule(url);
+            URL.revokeObjectURL(url);
+            this.worklet = new AudioWorkletNode(this.ctx, 'karplus-strong-12v', {
+              numberOfOutputs: 1,
+              outputChannelCount: [2]
+            });
+            this.worklet.connect(this.masterGain);
+            this.worklet.connect(this.chorusInput);
+            this.worklet.connect(this.reverbSend);
+          } else {
+            this.useFallback = true;
+          }
+        } catch (err) {
+          console.warn('AudioWorklet fallback:', err);
+          this.useFallback = true;
+        }
+
+        this.initBowedVoice();
+        this.initShehnaiVoice();
+        this.initTanpuraDrone();
+        this.ready = true;
+
+        // Update UI indicator
+        const led = document.getElementById('audioLed');
+        const txt = document.getElementById('audioStatusText');
+        if (led) { led.classList.remove('bg-amber-400'); led.classList.add('bg-emerald-400'); }
+        if (txt) txt.textContent = 'DSP Active (12v KS)';
+      }
+
+      buildProceduralReverb(dur, decay) {
+        const sr = this.ctx.sampleRate;
+        const len = Math.floor(sr * dur);
+        const buf = this.ctx.createBuffer(2, len, sr);
+        for (let ch = 0; ch < 2; ch++) {
+          const data = buf.getChannelData(ch);
+          let lp = 0;
+          for (let i = 0; i < len; i++) {
+            const env = Math.pow(1 - i / len, decay);
+            const n = Math.random() * 2 - 1;
+            lp = lp + 0.32 * (n - lp);
+            data[i] = lp * env;
+          }
+        }
+        return buf;
+      }
+
+      initBowedVoice() {
+        const o1 = this.ctx.createOscillator();
+        const o2 = this.ctx.createOscillator();
+        o1.type = 'sawtooth';
+        o2.type = 'triangle';
+        const vib = this.ctx.createOscillator();
+        vib.frequency.value = 5.5;
+        const vg = this.ctx.createGain();
+        vg.gain.value = 3.2;
+        vib.connect(vg);
+        vg.connect(o1.frequency);
+        vg.connect(o2.frequency);
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1500;
+        lp.Q.value = 1.6;
+
+        const g = this.ctx.createGain();
+        g.gain.value = 0;
+
+        o1.connect(lp);
+        o2.connect(lp);
+        lp.connect(g);
+        g.connect(this.masterGain);
+        g.connect(this.reverbSend);
+        o1.start(); o2.start(); vib.start();
+        this.bowedVoice = { o1, o2, lp, g };
+      }
+
+      initShehnaiVoice() {
+        const o1 = this.ctx.createOscillator();
+        const o2 = this.ctx.createOscillator();
+        o1.type = 'sawtooth';
+        o2.type = 'square';
+        const vib = this.ctx.createOscillator();
+        vib.frequency.value = 6.0;
+        const vg = this.ctx.createGain();
+        vg.gain.value = 3.8;
+        vib.connect(vg);
+        vg.connect(o1.frequency);
+        vg.connect(o2.frequency);
+
+        const mix = this.ctx.createGain();
+        mix.gain.value = 0.5;
+        o1.connect(mix); o2.connect(mix);
+
+        const sum = this.ctx.createGain();
+        sum.gain.value = 0;
+
+        // 3 parallel nasal formant bandpass filters (~820 Hz, ~1620 Hz, ~2800 Hz)
+        [
+          { f: 820, q: 4.5, g: 0.9 },
+          { f: 1620, q: 5.5, g: 0.75 },
+          { f: 2800, q: 6.0, g: 0.55 }
+        ].forEach(fm => {
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = fm.f;
+          bp.Q.value = fm.q;
+          const fg = this.ctx.createGain();
+          fg.gain.value = fm.g;
+          mix.connect(bp).connect(fg).connect(sum);
+        });
+
+        sum.connect(this.masterGain);
+        sum.connect(this.reverbSend);
+        o1.start(); o2.start(); vib.start();
+        this.shehnaiVoice = { o1, o2, g: sum };
+      }
+
+      initTanpuraDrone() {
+        this.droneGain = this.ctx.createGain();
+        this.droneGain.gain.value = 0;
+
+        const jawari = this.ctx.createBiquadFilter();
+        jawari.type = 'bandpass';
+        jawari.frequency.value = 500;
+        jawari.Q.value = 1.6;
+
+        const lfo = this.ctx.createOscillator();
+        lfo.frequency.value = 0.14;
+        const ld = this.ctx.createGain();
+        ld.gain.value = 320;
+        lfo.connect(ld).connect(jawari.frequency);
+        lfo.start();
+
+        // C#2, C#3 (detuned pair), G#3, C#4
+        [69.30, 138.59, 139.1, 207.65, 277.18].forEach((f, idx) => {
+          const o = this.ctx.createOscillator();
+          o.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+          o.frequency.value = f;
+          const g = this.ctx.createGain();
+          g.gain.value = idx === 0 ? 0.22 : 0.11;
+          o.connect(g).connect(jawari);
+          o.start();
+        });
+
+        jawari.connect(this.droneGain);
+        this.droneGain.connect(this.masterGain);
+        this.droneGain.connect(this.reverbSend);
+      }
+
+      setReverbWet(val) {
+        this.params.reverbWet = val;
+        if (this.ready && this.reverbSend) {
+          this.reverbSend.gain.setTargetAtTime(val, this.ctx.currentTime, 0.04);
+        }
+      }
+
+      setDrone(enabled) {
+        this.droneActive = enabled;
+        if (!this.ready) return;
+        const now = this.ctx.currentTime;
+        this.droneGain.gain.cancelScheduledValues(now);
+        this.droneGain.gain.setTargetAtTime(enabled ? 0.34 : 0.0, now, 0.3);
+      }
+
+      setGroove(enabled) {
+        this.grooveActive = enabled;
+        if (this.grooveTimer) { clearInterval(this.grooveTimer); this.grooveTimer = null; }
+        if (enabled && this.ready) {
+          this.grooveStep = 0;
+          const stepMs = (60 / 125 / 4) * 1000; // 125 BPM 16th-note = 120ms
+          this.tickGroove();
+          this.grooveTimer = setInterval(() => this.tickGroove(), stepMs);
+        }
+      }
+
+      tickGroove() {
+        if (!this.ready || !this.grooveActive) return;
+        const now = this.ctx.currentTime;
+        const s = this.grooveStep % 16;
+
+        // Synthesized Kick
+        if (s === 0 || s === 6 || s === 8 || s === 14) {
+          const o = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          o.frequency.setValueAtTime(135, now);
+          o.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+          g.gain.setValueAtTime(s === 0 || s === 8 ? 0.42 : 0.24, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+          o.connect(g).connect(this.masterGain);
+          o.start(now); o.stop(now + 0.15);
+        }
+        // Synthesized Hi-Hat
+        if (s % 2 === 0 || s === 15) {
+          const len = Math.floor(this.ctx.sampleRate * 0.04);
+          const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const d = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const hp = this.ctx.createBiquadFilter();
+          hp.type = 'highpass'; hp.frequency.value = 7200;
+          const g = this.ctx.createGain();
+          g.gain.value = (s % 4 === 2) ? 0.16 : 0.07;
+          src.connect(hp).connect(g).connect(this.masterGain);
+          src.start(now);
+        }
+        // Synthesized Funk Snare
+        if (s === 4 || s === 12) {
+          const len = Math.floor(this.ctx.sampleRate * 0.1);
+          const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const d = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass'; bp.frequency.value = 1800;
+          const g = this.ctx.createGain(); g.gain.value = 0.2;
+          src.connect(bp).connect(g).connect(this.masterGain);
+          src.start(now);
+        }
+        this.grooveStep++;
+      }
+
+      pluckKS(freq, vel, bright, damp, gain) {
+        if (!this.ready) return;
+        if (this.worklet && !this.useFallback) {
+          this.worklet.port.postMessage({ type: 'pluck', freq, vel, bright, damp, gain });
+        } else {
+          // Clean oscillator fallback
+          const now = this.ctx.currentTime;
+          const o = this.ctx.createOscillator();
+          o.type = 'sawtooth'; o.frequency.value = freq;
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(350 + bright * 4000, now);
+          lp.frequency.exponentialRampToValueAtTime(200, now + 0.8);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(gain * vel * 0.45, now + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+          o.connect(lp).connect(g).connect(this.masterGain);
+          g.connect(this.reverbSend);
+          o.start(now); o.stop(now + 1.25);
+        }
+      }
+
+      triggerPresetNote(presetId, freq, velocity) {
+        if (!this.ready) return;
+        const now = this.ctx.currentTime;
+        const vel = Math.max(0.18, Math.min(1.0, velocity));
+        const bright = Math.min(0.95, this.params.brightness * (0.55 + vel * 0.6));
+        const damp = this.params.decay;
+
+        if (presetId === 'hotel') {
+          this.chorusWet.gain.setTargetAtTime(0.5, now, 0.05);
+          this.pluckKS(freq, vel, bright, damp, 0.65);
+          const pairFreq = freq < 260 ? freq * 2.002 : freq * 1.0045;
+          setTimeout(() => this.pluckKS(pairFreq, vel * 0.72, Math.min(0.95, bright + 0.12), damp - 0.001, 0.4), 12);
+        } else if (presetId === 'unnale') {
+          this.chorusWet.gain.setTargetAtTime(0.22, now, 0.05);
+          this.pluckKS(freq, vel * 0.42, bright * 0.6, damp, 0.32);
+          const bv = this.bowedVoice;
+          bv.o1.frequency.setTargetAtTime(freq, now, 0.04);
+          bv.o2.frequency.setTargetAtTime(freq * 1.004, now, 0.04);
+          bv.lp.frequency.setTargetAtTime(750 + vel * 2100, now, 0.08);
+          bv.g.gain.cancelScheduledValues(now);
+          bv.g.gain.setTargetAtTime(0.22 * vel, now, 0.12);
+          bv.g.gain.setTargetAtTime(0.0, now + 0.45, 0.42);
+        } else if (presetId === 'fafafa') {
+          this.chorusWet.gain.setTargetAtTime(0.05, now, 0.05);
+          this.pluckKS(freq, vel, bright, Math.min(0.992, damp), 0.75);
+          const sub = this.ctx.createOscillator();
+          sub.type = 'sine'; sub.frequency.value = freq;
+          const saw = this.ctx.createOscillator();
+          saw.type = 'sawtooth'; saw.frequency.value = freq;
+          const wah = this.ctx.createBiquadFilter();
+          wah.type = 'lowpass'; wah.Q.value = 6.5;
+          wah.frequency.setValueAtTime(180 + vel * 2200, now);
+          wah.frequency.exponentialRampToValueAtTime(130, now + 0.22);
+          const env = this.ctx.createGain();
+          env.gain.setValueAtTime(0.001, now);
+          env.gain.linearRampToValueAtTime(0.36 * vel, now + 0.01);
+          env.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          sub.connect(env); saw.connect(wah).connect(env);
+          env.connect(this.masterGain);
+          sub.start(now); saw.start(now);
+          sub.stop(now + 0.4); saw.stop(now + 0.4);
+        } else if (presetId === 'swades') {
+          this.chorusWet.gain.setTargetAtTime(0.08, now, 0.05);
+          const sh = this.shehnaiVoice;
+          // Meend portamento glide
+          sh.o1.frequency.setTargetAtTime(freq, now, 0.065);
+          sh.o2.frequency.setTargetAtTime(freq * 1.0025, now, 0.065);
+          sh.g.gain.cancelScheduledValues(now);
+          sh.g.gain.setTargetAtTime(0.34 * vel, now, 0.06);
+          sh.g.gain.setTargetAtTime(0.0, now + 0.55, 0.35);
+        }
+      }
+    }
+
+    // ----------------------------------------------------------------------------
+    // 4. PRE-RENDERED OFFSCREEN GLOW SPRITES (ZERO ctx.shadowBlur IN RENDER LOOP!)
+    // ----------------------------------------------------------------------------
+    function createGlowSprite(size, innerColor, outerColor) {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const g = c.getContext('2d');
+      const half = size / 2;
+      const grad = g.createRadialGradient(half, half, 1, half, half, half);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.22, innerColor);
+      grad.addColorStop(0.55, outerColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+      return c;
+    }
+
+    const SPRITES = {
+      nodeCyan: createGlowSprite(40, 'rgba(103,232,249,0.9)', 'rgba(6,182,212,0.28)'),
+      nodeWhite: createGlowSprite(36, 'rgba(255,255,255,0.95)', 'rgba(186,230,253,0.25)'),
+      sparkAmber: createGlowSprite(20, 'rgba(251,191,36,0.95)', 'rgba(245,158,11,0.2)'),
+      sparkCyan: createGlowSprite(20, 'rgba(56,189,248,0.95)', 'rgba(6,182,212,0.2)'),
+      sparkPink: createGlowSprite(20, 'rgba(244,114,182,0.95)', 'rgba(236,72,153,0.2)')
+    };
+    const SPARK_SPRITE_LIST = [SPRITES.sparkAmber, SPRITES.sparkCyan, SPRITES.sparkPink];
+
+    // ----------------------------------------------------------------------------
+    // 5. ZERO-GC FLAT FLOAT32ARRAY SPARK PARTICLE POOL (MAX 180 SPARKS)
+    // ----------------------------------------------------------------------------
+    const MAX_SPARKS = 180;
+    const SPARK_STRIDE = 8; // x, y, vx, vy, life, decay, size, colorIdx
+    const sparkPool = new Float32Array(MAX_SPARKS * SPARK_STRIDE);
+    let sparkCursor = 0;
+
+    function spawnSparks(x, y, dirX, dirY, vel, colorIdx) {
+      const count = Math.min(28, Math.floor(8 + vel * 20));
+      const baseAngle = Math.atan2(dirY, dirX);
+      for (let i = 0; i < count; i++) {
+        const off = sparkCursor * SPARK_STRIDE;
+        sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
+        const angle = baseAngle + (Math.random() - 0.5) * 2.4;
+        const spd = (1.5 + Math.random() * 5.5) * (0.6 + vel * 1.2);
+        sparkPool[off]     = x;
+        sparkPool[off + 1] = y;
+        sparkPool[off + 2] = Math.cos(angle) * spd;
+        sparkPool[off + 3] = Math.sin(angle) * spd - Math.random() * 1.4;
+        sparkPool[off + 4] = 1.0; // life
+        sparkPool[off + 5] = 0.024 + Math.random() * 0.028; // decay
+        sparkPool[off + 6] = 6 + Math.random() * 9 * vel; // sprite size
+        sparkPool[off + 7] = colorIdx;
+      }
+    }
+
+    // ----------------------------------------------------------------------------
+    // 6. APPLICATION STATE & MULTI-STRING ENGINE
+    // ----------------------------------------------------------------------------
+    const dsp = new PureDSPEngine();
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const videoEl = document.getElementById('webcamVideo');
+
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = 1;
+
+    const state = {
+      presetId: 'hotel',
+      perfMode: 'turbo', // 'turbo' | 'balanced' | 'high'
+      quantize: true,
+
+      // Camera & MediaPipe decoupled state
+      cameraActive: false,
+      cameraStream: null,
+      mpHands: null,
+      isInferring: false,
+      lastInferenceMs: 0,
+      handResults: null,
+      handCount: 0,
+      pointCount: 0,
+
+      // Multi-string suspended array
+      strings: [],
+      nextStringId: 1,
+
+      // Live preview string (Two-hand pinch OR Shift+Drag / Right-Drag / 2-finger)
+      preview: null, // { ax, ay, bx, by, len, freq, note }
+      wasBothPinching: false,
+
+      // Fingertip & Pointer tracking for crossing detection
+      prevFingerPos: {}, // key: `${handIdx}_${tipIdx}` -> { x, y, t }
+      pointer: {
+        active: false,
+        drawing: false,
+        x: 0, y: 0,
+        prevX: 0, prevY: 0,
+        prevT: 0,
+        trail: [] // faint swipe trail
+      },
+
+      // Throttled Live Tracking Console Log
+      logs: [],
+      lastLogDomUpdate: 0,
+      fpsFrames: 0,
+      fpsLastTime: performance.now(),
+      fpsSmoothed: 60
+    };
+
+    function getTargetDpr() {
+      const raw = window.devicePixelRatio || 1;
+      if (state.perfMode === 'turbo') return 1.0;
+      if (state.perfMode === 'balanced') return Math.min(raw, 1.5);
+      return Math.min(raw, 2.0);
+    }
+
+    function resizeCanvas() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = getTargetDpr();
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // ----------------------------------------------------------------------------
+    // 7. PITCH CALCULATION, STRING CREATION & CROSSING PHYSICS
+    // ----------------------------------------------------------------------------
+    function lengthToPitch(lenPx) {
+      const preset = PRESETS[state.presetId];
+      const minLen = 60;
+      const maxLen = Math.min(width, height) * 0.85;
+      // Longer strings play lower notes across 24 notes
+      const norm = 1 - Math.max(0, Math.min(1, (lenPx - minLen) / Math.max(120, maxLen - minLen)));
+      const scale = preset.scaleMidi;
+      if (state.quantize) {
+        const idx = Math.min(scale.length - 1, Math.floor(norm * scale.length));
+        return midiToFreq(scale[idx]);
+      } else {
+        const minM = scale[0];
+        const maxM = scale[scale.length - 1];
+        return midiToFreq(minM + norm * (maxM - minM));
+      }
+    }
+
+    function createSuspendedString(ax, ay, bx, by) {
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 50) return null;
+      const freq = lengthToPitch(len);
+      const note = freqToNoteName(freq);
+      const id = state.nextStringId++;
+      const str = {
+        id, ax, ay, bx, by, len, freq, note,
+        energy: 14, // subtle spawn shimmer
+        phase: 0,
+        lastPluck: 0
+      };
+      state.strings.push(str);
+      pushLog(`let go, ${Math.round(len)} px`, `+ string ${id} is ${note}`, 'text-emerald-400');
+      return str;
+    }
+
+    function spawnHarp() {
+      dsp.unlock();
+      state.strings = [];
+      const count = 7;
+      const centerX = width * 0.5;
+      const topY = Math.max(120, height * 0.24);
+      const botY = Math.min(height - 170, height * 0.72);
+      const minSpan = Math.min(width * 0.26, 180);
+      const maxSpan = Math.min(width * 0.66, 520);
+
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const y = topY + t * (botY - topY);
+        // Top strings shorter (higher pitch), bottom strings longer (lower pitch)
+        const span = minSpan + t * (maxSpan - minSpan);
+        createSuspendedString(centerX - span * 0.5, y, centerX + span * 0.5, y);
+      }
+      showToast('Spawned 7-string mid-air harp', '#38bdf8');
+    }
+
+    // Fast 2D segment intersection
+    function segIntersect(p1x, p1y, p2x, p2y, ax, ay, bx, by) {
+      const ccw = (ux, uy, vx, vy, wx, wy) => (wy - uy) * (vx - ux) > (vy - uy) * (wx - ux);
+      return (ccw(p1x, p1y, ax, ay, bx, by) !== ccw(p2x, p2y, ax, ay, bx, by)) &&
+             (ccw(p1x, p1y, p2x, p2y, ax, ay) !== ccw(p1x, p1y, p2x, p2y, bx, by));
+    }
+
+    function checkCrossings(p1x, p1y, p2x, p2y, speedPxPerSec) {
+      const now = performance.now();
+      const dx = p2x - p1x;
+      const dy = p2y - p1y;
+      const colorIdx = state.presetId === 'fafafa' ? 2 : (state.presetId === 'unnale' ? 1 : 0);
+
+      for (let i = 0; i < state.strings.length; i++) {
+        const s = state.strings[i];
+        if (now - s.lastPluck < 80) continue; // 80ms per-string cooldown
+        if (segIntersect(p1x, p1y, p2x, p2y, s.ax, s.ay, s.bx, s.by)) {
+          s.lastPluck = now;
+          const vel = Math.max(0.22, Math.min(1.0, speedPxPerSec / 1350));
+          s.energy = Math.min(34, 10 + vel * 24);
+          s.phase = 0;
+
+          dsp.triggerPresetNote(state.presetId, s.freq, vel);
+
+          // Approximate pluck point for sparks
+          const mx = (p1x + p2x) * 0.5;
+          const my = (p1y + p2y) * 0.5;
+          spawnSparks(mx, my, dx, dy, vel, colorIdx);
+          pushLog(`pluck string ${s.id}, vel ${vel.toFixed(2)}`, `♪ ${s.note}`, 'text-amber-300');
+        }
+      }
+    }
+
+    // ----------------------------------------------------------------------------
+    // 8. NON-BLOCKING DECOUPLED MEDIAPIPE HANDS PIPELINE
+    // ----------------------------------------------------------------------------
+    const HAND_BONES = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+    const FINGERTIP_IDS = [4, 8, 12, 16, 20];
+
+    async function toggleCamera() {
+      await dsp.unlock();
+      if (state.cameraActive) {
+        stopCamera();
+      } else {
+        await startCamera();
+      }
+    }
+
+    async function startCamera() {
+      if (typeof Hands === 'undefined') {
+        showToast('MediaPipe CDN unavailable — use Mouse/Touch', '#f43f5e');
+        return;
+      }
+      const resW = state.perfMode === 'turbo' ? 480 : 640;
+      const resH = state.perfMode === 'turbo' ? 360 : 480;
+
+      try {
+        showToast('Starting camera & MediaPipe Lite...', '#f59e0b');
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: resW }, height: { ideal: resH }, facingMode: 'user' },
+          audio: false
+        });
+        state.cameraStream = stream;
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        if (!state.mpHands) {
+          state.mpHands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+          });
+          state.mpHands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: state.perfMode === 'high' ? 1 : 0, // 0 = Lite (10-14ms)
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.55
+          });
+          state.mpHands.onResults(onMediaPipeResults);
+        } else {
+          state.mpHands.setOptions({ modelComplexity: state.perfMode === 'high' ? 1 : 0 });
+        }
+
+        state.cameraActive = true;
+        document.getElementById('btnCameraText').textContent = 'Stop Camera';
+        showToast('Camera active — pinch both hands to stretch a string', '#10b981');
+        pushLog('camera started (' + resW + 'x' + resH + ')', '• live', 'text-emerald-400');
+      } catch (err) {
+        console.error(err);
+        showToast('Camera permission denied — Mouse/Touch ready', '#f43f5e');
+      }
+    }
+
+    function stopCamera() {
+      state.cameraActive = false;
+      state.handResults = null;
+      state.handCount = 0;
+      state.pointCount = 0;
+      state.preview = null;
+      state.wasBothPinching = false;
+      if (state.cameraStream) {
+        state.cameraStream.getTracks().forEach(t => t.stop());
+        state.cameraStream = null;
+      }
+      videoEl.srcObject = null;
+      document.getElementById('btnCameraText').textContent = 'Start Camera';
+      showToast('Camera stopped', '#94a3b8');
+    }
+
+    let lastPinchLogTime = 0;
+
+    function onMediaPipeResults(results) {
+      state.handResults = results;
+      const hands = results.multiHandLandmarks || [];
+      state.handCount = hands.length;
+      state.pointCount = hands.length * 21;
+
+      const now = performance.now();
+      const pinches = [];
+
+      for (let h = 0; h < hands.length; h++) {
+        const lm = hands[h];
+        const t4 = lm[4], t8 = lm[8];
+        const gapNorm = Math.hypot(t4.x - t8.x, t4.y - t8.y);
+        const isPinch = gapNorm < 0.068;
+
+        if (isPinch) {
+          pinches.push({
+            x: (1 - (t4.x + t8.x) * 0.5) * width,
+            y: ((t4.y + t8.y) * 0.5) * height,
+            gap: gapNorm
+          });
+          if (now - lastPinchLogTime > 260) {
+            pushLog(`fingers touch, gap ${gapNorm.toFixed(2)}`, '• pinch', 'text-cyan-400');
+            lastPinchLogTime = now;
+          }
+        }
+
+        // Check all 5 fingertips for crossing suspended strings
+        for (let f = 0; f < FINGERTIP_IDS.length; f++) {
+          const id = FINGERTIP_IDS[f];
+          const pt = lm[id];
+          const x = (1 - pt.x) * width;
+          const y = pt.y * height;
+          const key = `${h}_${id}`;
+          const prev = state.prevFingerPos[key];
+          if (prev && !isPinch) {
+            const dt = Math.max(0.01, (now - prev.t) / 1000);
+            const spd = Math.hypot(x - prev.x, y - prev.y) / dt;
+            if (spd > 240) {
+              checkCrossings(prev.x, prev.y, x, y, spd);
+            }
+          }
+          state.prevFingerPos[key] = { x, y, t: now };
+        }
+      }
+
+      // Two-hand pinch creates a live preview string; release locks it in mid-air
+      if (pinches.length === 2) {
+        const ax = pinches[0].x, ay = pinches[0].y;
+        const bx = pinches[1].x, by = pinches[1].y;
+        const len = Math.hypot(bx - ax, by - ay);
+        const freq = lengthToPitch(len);
+        state.preview = { ax, ay, bx, by, len, freq, note: freqToNoteName(freq) };
+        state.wasBothPinching = true;
+      } else {
+        if (state.wasBothPinching && state.preview && state.preview.len > 50) {
+          createSuspendedString(state.preview.ax, state.preview.ay, state.preview.bx, state.preview.by);
+        }
+        state.preview = null;
+        state.wasBothPinching = false;
+      }
+    }
+
+    // Decoupled async pump called inside rAF (never blocks rendering)
+    function pumpMediaPipe() {
+      if (!state.cameraActive || !state.mpHands || state.isInferring || videoEl.readyState < 2) return;
+      state.isInferring = true;
+      const t0 = performance.now();
+      state.mpHands.send({ image: videoEl })
+        .then(() => {
+          state.lastInferenceMs = Math.round(performance.now() - t0);
+          state.isInferring = false;
+        })
+        .catch(() => {
+          state.isInferring = false;
+        });
+    }
+
+    // ----------------------------------------------------------------------------
+    // 9. MOUSE & TOUCH CONTROLS (FIRST-CLASS FALLBACK)
+    // ----------------------------------------------------------------------------
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    canvas.addEventListener('mousedown', (e) => {
+      dsp.unlock();
+      const x = e.clientX, y = e.clientY;
+      state.pointer.active = true;
+      state.pointer.x = x; state.pointer.y = y;
+      state.pointer.prevX = x; state.pointer.prevY = y;
+      state.pointer.prevT = performance.now();
+      state.pointer.trail = [{ x, y, life: 1 }];
+
+      // Shift + Drag or Right-Click Drag draws a new string
+      if (e.shiftKey || e.button === 2) {
+        state.pointer.drawing = true;
+        state.preview = { ax: x, ay: y, bx: x, by: y, len: 0, freq: 220, note: '--' };
+      } else {
+        state.pointer.drawing = false;
+      }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      const x = e.clientX, y = e.clientY;
+      const now = performance.now();
+      const dt = Math.max(0.008, (now - state.pointer.prevT) / 1000);
+      const spd = Math.hypot(x - state.pointer.prevX, y - state.pointer.prevY) / dt;
+
+      if (state.pointer.active && state.pointer.drawing && state.preview) {
+        state.preview.bx = x;
+        state.preview.by = y;
+        state.preview.len = Math.hypot(x - state.preview.ax, y - state.preview.ay);
+        state.preview.freq = lengthToPitch(state.preview.len);
+        state.preview.note = freqToNoteName(state.preview.freq);
+      } else if (state.pointer.active || spd > 180) {
+        // Swipe across strings to pluck (works on drag or brisk hover-flick)
+        if (state.pointer.active) {
+          state.pointer.trail.push({ x, y, life: 1 });
+          if (state.pointer.trail.length > 14) state.pointer.trail.shift();
+        }
+        if (dsp.ready) {
+          checkCrossings(state.pointer.prevX, state.pointer.prevY, x, y, Math.max(320, spd));
+        }
+      }
+
+      state.pointer.prevX = x; state.pointer.prevY = y;
+      state.pointer.prevT = now;
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (state.pointer.drawing && state.preview && state.preview.len > 50) {
+        createSuspendedString(state.preview.ax, state.preview.ay, state.preview.bx, state.preview.by);
+      }
+      state.pointer.active = false;
+      state.pointer.drawing = false;
+      state.preview = null;
+    });
+
+    // Touch support: 1-finger swipe plucks; 2-finger touch stretches a new string
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      dsp.unlock();
+      if (e.touches.length === 2) {
+        const t0 = e.touches[0], t1 = e.touches[1];
+        const len = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        const freq = lengthToPitch(len);
+        state.pointer.drawing = true;
+        state.preview = {
+          ax: t0.clientX, ay: t0.clientY,
+          bx: t1.clientX, by: t1.clientY,
+          len, freq, note: freqToNoteName(freq)
+        };
+      } else if (e.touches.length === 1) {
+        const t = e.touches[0];
+        state.pointer.active = true;
+        state.pointer.drawing = false;
+        state.pointer.prevX = t.clientX;
+        state.pointer.prevY = t.clientY;
+        state.pointer.prevT = performance.now();
+        state.pointer.trail = [{ x: t.clientX, y: t.clientY, life: 1 }];
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      const now = performance.now();
+      if (e.touches.length === 2 && state.pointer.drawing && state.preview) {
+        const t0 = e.touches[0], t1 = e.touches[1];
+        state.preview.ax = t0.clientX; state.preview.ay = t0.clientY;
+        state.preview.bx = t1.clientX; state.preview.by = t1.clientY;
+        state.preview.len = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        state.preview.freq = lengthToPitch(state.preview.len);
+        state.preview.note = freqToNoteName(state.preview.freq);
+      } else if (e.touches.length === 1 && state.pointer.active) {
+        const t = e.touches[0];
+        const dt = Math.max(0.008, (now - state.pointer.prevT) / 1000);
+        const spd = Math.hypot(t.clientX - state.pointer.prevX, t.clientY - state.pointer.prevY) / dt;
+        state.pointer.trail.push({ x: t.clientX, y: t.clientY, life: 1 });
+        if (state.pointer.trail.length > 12) state.pointer.trail.shift();
+        checkCrossings(state.pointer.prevX, state.pointer.prevY, t.clientX, t.clientY, Math.max(380, spd));
+        state.pointer.prevX = t.clientX;
+        state.pointer.prevY = t.clientY;
+        state.pointer.prevT = now;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+      if (state.pointer.drawing && state.preview && state.preview.len > 50 && e.touches.length < 2) {
+        createSuspendedString(state.preview.ax, state.preview.ay, state.preview.bx, state.preview.by);
+        state.preview = null;
+        state.pointer.drawing = false;
+      }
+      if (e.touches.length === 0) state.pointer.active = false;
+    });
+
+    // ----------------------------------------------------------------------------
+    // 10. 60 FPS RENDER LOOP (ZERO ctx.shadowBlur, MULTI-PASS NEON + SPRITES)
+    // ----------------------------------------------------------------------------
+    function drawLayeredString(ax, ay, bx, by, energy, phase, glowColor, coreColor, labelText, nodeSprite) {
+      const dx = bx - ax, dy = by - ay;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+
+      ctx.beginPath();
+      if (energy < 0.25) {
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+      } else {
+        const segs = 28;
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const wave = Math.sin(Math.PI * t) * Math.sin(phase) +
+                       0.28 * Math.sin(2 * Math.PI * t) * Math.sin(phase * 2.05);
+          const disp = wave * energy;
+          const px = ax + dx * t + nx * disp;
+          const py = ay + dy * t + ny * disp;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+      }
+
+      // Pass 1: Wide soft glow stroke (replaces expensive shadowBlur)
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = 9 + energy * 0.14;
+      ctx.stroke();
+
+      // Pass 2: Medium luminous stroke
+      ctx.strokeStyle = coreColor;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      // Pass 3: Crisp bright 1.5px core
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Pre-rendered endpoint glow sprites
+      const ns = nodeSprite.width;
+      const half = ns * 0.5;
+      ctx.drawImage(nodeSprite, ax - half, ay - half);
+      ctx.drawImage(nodeSprite, bx - half, by - half);
+
+      // Floating Note Label above midpoint
+      if (labelText) {
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5 - 10;
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.fillText(labelText, mx, my);
+      }
+    }
+
+    function drawHandSkeletons(hands) {
+      for (let h = 0; h < hands.length; h++) {
+        const lm = hands[h];
+        // Thin red/coral bone connectors (matching reference screenshot)
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < HAND_BONES.length; i++) {
+          const a = lm[HAND_BONES[i][0]];
+          const b = lm[HAND_BONES[i][1]];
+          ctx.moveTo((1 - a.x) * width, a.y * height);
+          ctx.lineTo((1 - b.x) * width, b.y * height);
+        }
+        ctx.stroke();
+
+        // Bright green joint dots
+        ctx.fillStyle = '#4ade80';
+        for (let i = 0; i < 21; i++) {
+          const pt = lm[i];
+          const x = (1 - pt.x) * width;
+          const y = pt.y * height;
+          ctx.beginPath();
+          ctx.arc(x, y, (i === 4 || i === 8) ? 3.8 : 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function render(now) {
+      requestAnimationFrame(render);
+
+      // 1. Pump non-blocking MediaPipe inference
+      pumpMediaPipe();
+
+      // 2. Background or Mirrored Webcam Feed
+      if (state.cameraActive && videoEl.readyState >= 2) {
+        ctx.save();
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+        const vRatio = videoEl.videoWidth / (videoEl.videoHeight || 1);
+        const cRatio = width / height;
+        let dw = width, dh = height, dx = 0, dy = 0;
+        if (cRatio > vRatio) {
+          dh = width / vRatio;
+          dy = (height - dh) * 0.5;
+        } else {
+          dw = height * vRatio;
+          dx = (width - dw) * 0.5;
+        }
+        ctx.drawImage(videoEl, dx, dy, dw, dh);
+        ctx.restore();
+
+        // Subtle dark vignette for high string contrast
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.22)';
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        ctx.fillStyle = '#080b12';
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      const preset = PRESETS[state.presetId];
+
+      // 3. Draw Suspended Strings
+      for (let i = 0; i < state.strings.length; i++) {
+        const s = state.strings[i];
+        s.energy *= 0.935;
+        if (s.energy < 0.08) s.energy = 0;
+        s.phase += 0.62 + (s.freq / 700) * 0.35;
+        drawLayeredString(
+          s.ax, s.ay, s.bx, s.by,
+          s.energy, s.phase,
+          preset.colorGlow, preset.colorCore,
+          s.note, SPRITES.nodeWhite
+        );
+      }
+
+      // 4. Draw Live Two-Hand Pinch / Drag Preview String
+      if (state.preview && state.preview.len > 10) {
+        const p = state.preview;
+        drawLayeredString(
+          p.ax, p.ay, p.bx, p.by,
+          2.2, now * 0.02,
+          'rgba(34, 211, 238, 0.38)', '#67e8f9',
+          `${p.note} (${Math.round(p.len)}px)`, SPRITES.nodeCyan
+        );
+      }
+
+      // 5. Draw Faint Swipe Trail (Mouse / Touch)
+      if (state.pointer.trail.length > 1) {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < state.pointer.trail.length; i++) {
+          const pt = state.pointer.trail[i];
+          pt.life -= 0.08;
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        if (state.pointer.trail[0].life <= 0) state.pointer.trail.shift();
+      }
+
+      // 6. Draw Hand Skeletons (Red bones + Green joints)
+      if (state.cameraActive && state.handResults && state.handResults.multiHandLandmarks) {
+        drawHandSkeletons(state.handResults.multiHandLandmarks);
+      }
+
+      // 7. Update & Draw Zero-GC Spark Pool (Additive Sprite Blitting)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        const off = i * SPARK_STRIDE;
+        let life = sparkPool[off + 4];
+        if (life <= 0) continue;
+
+        sparkPool[off]     += sparkPool[off + 2]; // x += vx
+        sparkPool[off + 1] += sparkPool[off + 3]; // y += vy
+        sparkPool[off + 3] += 0.14;               // gravity
+        sparkPool[off + 2] *= 0.96;               // drag
+        life -= sparkPool[off + 5];
+        sparkPool[off + 4] = life;
+
+        if (life > 0) {
+          const sz = sparkPool[off + 6];
+          const sp = SPARK_SPRITE_LIST[sparkPool[off + 7] | 0] || SPRITES.sparkCyan;
+          ctx.globalAlpha = life;
+          ctx.drawImage(sp, sparkPool[off] - sz * 0.5, sparkPool[off + 1] - sz * 0.5, sz, sz);
+        }
+      }
+      ctx.restore();
+
+      // 8. Smoothed FPS & Throttled 10Hz Telemetry Console DOM Update
+      state.fpsFrames++;
+      if (now - state.fpsLastTime >= 400) {
+        const rawFps = (state.fpsFrames * 1000) / (now - state.fpsLastTime);
+        state.fpsSmoothed = Math.round(state.fpsSmoothed * 0.5 + rawFps * 0.5);
+        state.fpsFrames = 0;
+        state.fpsLastTime = now;
+      }
+
+      if (now - state.lastLogDomUpdate >= 100) {
+        state.lastLogDomUpdate = now;
+        flushConsoleDOM();
+      }
+    }
+
+    // ----------------------------------------------------------------------------
+    // 11. THROTTLED TELEMETRY CONSOLE & UI WIRING
+    // ----------------------------------------------------------------------------
+    let logsDirty = true;
+
+    function pushLog(leftText, rightTag, tagColorClass = 'text-cyan-400') {
+      state.logs.push({ leftText, rightTag, tagColorClass });
+      if (state.logs.length > 9) state.logs.shift();
+      logsDirty = true;
+    }
+
+    const elFps = document.getElementById('statFps');
+    const elMs = document.getElementById('statMs');
+    const elSummary = document.getElementById('statSummary');
+    const elLogLines = document.getElementById('logLines');
+
+    function flushConsoleDOM() {
+      elFps.textContent = `${state.fpsSmoothed} fps`;
+      elMs.textContent = `${state.lastInferenceMs} ms`;
+      elSummary.textContent = `hands ${state.handCount}  points ${state.pointCount}  face -  strings ${state.strings.length}`;
+
+      if (logsDirty) {
+        logsDirty = false;
+        let html = '';
+        for (let i = 0; i < state.logs.length; i++) {
+          const l = state.logs[i];
+          html += `<div class="flex justify-between gap-2 text-slate-300"><span class="truncate">&gt; ${l.leftText}</span><span class="${l.tagColorClass} shrink-0">${l.rightTag}</span></div>`;
+        }
+        elLogLines.innerHTML = html;
+      }
+    }
+
+    let toastTimer = null;
+    function showToast(msg, dotColor = '#38bdf8') {
+      const el = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      document.getElementById('toastDot').style.backgroundColor = dotColor;
+      el.classList.remove('opacity-0');
+      el.classList.add('opacity-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('opacity-100');
+        el.classList.add('opacity-0');
+      }, 2400);
+    }
+
+    function selectPreset(id) {
+      if (!PRESETS[id]) return;
+      dsp.unlock();
+      state.presetId = id;
+      const p = PRESETS[id];
+
+      document.querySelectorAll('[data-preset]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.preset === id);
+      });
+      document.getElementById('guideScaleText').textContent = p.scaleLabel;
+
+      // Retune existing suspended strings to the new preset's scale
+      for (let i = 0; i < state.strings.length; i++) {
+        const s = state.strings[i];
+        s.freq = lengthToPitch(s.len);
+        s.note = freqToNoteName(s.freq);
+      }
+
+      // Cleanly turn off groove/drone when leaving their respective presets
+      if (id !== 'swades' && dsp.droneActive) {
+        dsp.setDrone(false);
+        document.getElementById('chkDrone').checked = false;
+      }
+      if (id !== 'fafafa' && dsp.grooveActive) {
+        dsp.setGroove(false);
+        document.getElementById('chkGroove').checked = false;
+      }
+
+      pushLog(`preset -> ${p.name}`, '• dsp', 'text-amber-400');
+      showToast(`Preset: ${p.name}`, p.colorMain);
+    }
+
+    // Button Bindings
+    document.getElementById('btnCamera').addEventListener('click', toggleCamera);
+
+    document.querySelectorAll('[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => selectPreset(btn.dataset.preset));
+    });
+
+    document.getElementById('btnSpawnHarp').addEventListener('click', spawnHarp);
+
+    document.getElementById('btnUndo').addEventListener('click', () => {
+      if (state.strings.length > 0) {
+        const removed = state.strings.pop();
+        pushLog(`undo string ${removed.id}`, '− removed', 'text-rose-400');
+      }
+    });
+
+    document.getElementById('btnClear').addEventListener('click', () => {
+      state.strings = [];
+      pushLog('cleared all strings', '• empty', 'text-slate-400');
+      showToast('Cleared all strings', '#94a3b8');
+    });
+
+    // Controls Drawer
+    const controlsDrawer = document.getElementById('controlsDrawer');
+    document.getElementById('btnControls').addEventListener('click', () => {
+      dsp.unlock();
+      controlsDrawer.classList.toggle('hidden');
+    });
+    document.getElementById('closeControlsBtn').addEventListener('click', () => {
+      controlsDrawer.classList.add('hidden');
+    });
+
+    // Performance Mode Switcher
+    document.querySelectorAll('.perf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.perfMode = btn.dataset.perf;
+        document.querySelectorAll('.perf-btn').forEach(b => {
+          const active = b.dataset.perf === state.perfMode;
+          b.className = active
+            ? 'perf-btn px-2 py-1 rounded text-[10px] font-semibold bg-cyan-500/25 border border-cyan-400 text-cyan-200'
+            : 'perf-btn px-2 py-1 rounded text-[10px] font-semibold bg-white/5 border border-white/10 text-slate-300';
+        });
+        resizeCanvas();
+        if (state.mpHands) {
+          state.mpHands.setOptions({ modelComplexity: state.perfMode === 'high' ? 1 : 0 });
+        }
+        showToast(`Performance: ${state.perfMode.toUpperCase()}`, '#38bdf8');
+      });
+    });
+
+    // Sliders & Toggles
+    document.getElementById('sliderReverb').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('valReverb').textContent = `${v}%`;
+      dsp.setReverbWet(v / 100);
+    });
+    document.getElementById('sliderDecay').addEventListener('input', (e) => {
+      const v = Number(e.target.value) / 1000;
+      document.getElementById('valDecay').textContent = `${(v * 100).toFixed(1)}%`;
+      dsp.params.decay = v;
+    });
+    document.getElementById('sliderBright').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('valBright').textContent = `${v}%`;
+      dsp.params.brightness = v / 100;
+    });
+    document.getElementById('chkQuantize').addEventListener('change', (e) => {
+      state.quantize = e.target.checked;
+    });
+    document.getElementById('chkDrone').addEventListener('change', (e) => {
+      dsp.unlock().then(() => {
+        dsp.setDrone(e.target.checked);
+        showToast(e.target.checked ? 'C♯–G♯ Tanpura Drone ON' : 'Tanpura Drone OFF', '#f59e0b');
+      });
+    });
+    document.getElementById('chkGroove').addEventListener('change', (e) => {
+      dsp.unlock().then(() => {
+        dsp.setGroove(e.target.checked);
+        showToast(e.target.checked ? '125 BPM Funk Groove ON' : 'Funk Groove OFF', '#ec4899');
+      });
+    });
+
+    // Guide Card Toggle
+    const guideCard = document.getElementById('guideCard');
+    document.getElementById('btnToggleGuide').addEventListener('click', () => {
+      guideCard.classList.toggle('hidden');
+    });
+    document.getElementById('closeGuideBtn').addEventListener('click', () => {
+      guideCard.classList.add('hidden');
+    });
+
+    // Collapsible Live Tracking Console
+    const consoleBody = document.getElementById('consoleBody');
+    const consoleChevron = document.getElementById('consoleChevron');
+    document.getElementById('consoleHeader').addEventListener('click', () => {
+      const hidden = consoleBody.classList.toggle('hidden');
+      consoleChevron.textContent = hidden ? '▲' : '▼';
+    });
+
+    // Unlock audio on first click/touch anywhere
+    window.addEventListener('pointerdown', () => dsp.unlock(), { once: true });
+
+    // Start 60 FPS Render Loop on Window Load
+    window.onload = function () {
+      resizeCanvas();
+      // Spawn 3 starter strings so the stage is immediately playable on load
+      const cy = height * 0.48;
+      const cx = width * 0.5;
+      createSuspendedString(cx - 130, cy - 55, cx + 130, cy - 55);
+      createSuspendedString(cx - 185, cy,      cx + 185, cy);
+      createSuspendedString(cx - 240, cy + 55, cx + 240, cy + 55);
+      requestAnimationFrame(render);
+    };
+  </script>
+</body>
+</html>
